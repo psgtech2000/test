@@ -1,0 +1,741 @@
+### **BOOLEAN MODEL**
+"""
+import re
+import os
+from nltk.stem import PorterStemmer
+from collections import defaultdict
+try:
+    import nltk
+except ImportError:
+    print("nltk library not found. Please install it.")
+    exit()
+ps = PorterStemmer()
+
+# 1. Document Loading and Preprocessing
+def load_and_preprocess_docs(file_paths):
+    documents = {}
+    for path in file_paths:
+        doc_id = os.path.splitext(os.path.basename(path))[0]
+        with open(path, 'r', encoding='utf-8') as f:
+            text = f.read()
+            documents[doc_id] = preprocess(text)
+    return documents
+
+def preprocess(text):
+    text = text.lower()
+    tokens = re.findall(r'\b\w+\b', text)
+    stemmed_tokens = [ps.stem(t) for t in tokens]
+    return stemmed_tokens
+
+# 2. Index Construction
+def build_inverted_index(processed_docs):
+    inverted_index = defaultdict(set)
+    for doc_id, tokens in processed_docs.items():
+        for token in tokens:
+            inverted_index[token].add(doc_id)
+    return inverted_index
+
+# 3. Boolean Query Processing
+def process_query(query, index, all_doc_ids):
+    or_parts = query.lower().split(' or ')
+    result_sets_for_or = []
+    for part in or_parts:
+        and_parts = part.split(' and ')
+        sets_for_and = []
+        for term_part in and_parts:
+            term_part = term_part.strip()
+            if term_part.startswith('not '):
+                term = term_part[4:]
+                stem = ps.stem(term)
+                term_docs = index.get(stem, set())
+                sets_for_and.append(all_doc_ids - term_docs)
+            else:
+                stem = ps.stem(term_part)
+                sets_for_and.append(index.get(stem, set()))
+
+        intersected_set = sets_for_and[0].copy() if sets_for_and else set()
+        for s in sets_for_and[1:]:
+            intersected_set.intersection_update(s)
+        result_sets_for_or.append(intersected_set)
+
+    final_result = set()
+    for s in result_sets_for_or:
+        final_result.update(s)
+    return final_result
+
+# 4. Evaluation Metrics
+def evaluate(retrieved, relevant):
+    retrieved_set, relevant_set = set(retrieved), set(relevant)
+    precision = len(retrieved_set & relevant_set) / len(retrieved_set) if retrieved_set else 0
+    recall = len(retrieved_set & relevant_set) / len(relevant_set) if relevant_set else 0
+    f1 = 2 * (precision * recall) / (precision + recall) if (precision + recall) > 0 else 0
+    return precision, recall, f1
+
+# --- Step 1: Define the file paths for your dataset ---
+file_paths = ["/content/d1.txt", "/content/d2.txt", "/content/d3.txt", "/content/d4.txt", "/content/d5.txt"]
+
+# --- Step 2: Load, process, and build the index ---
+print(f"Loading and processing {len(file_paths)} documents...")
+try:
+    processed_docs = load_and_preprocess_docs(file_paths)
+except FileNotFoundError as e:
+    print(f"\nERROR: File not found -> {e.filename}")
+    print("Please make sure all text files are in the same directory as the script.")
+    exit()
+
+all_doc_ids = set(processed_docs.keys())
+inverted_index = build_inverted_index(processed_docs)
+print("Inverted index built successfully.\n")
+
+# --- Step 3: Run example queries ---
+print("--- Running Boolean Queries ---")
+queries = ["retrieval AND model","boolean OR vector","model AND NOT classic"]
+for q in queries:
+    result_docs = process_query(q, inverted_index, all_doc_ids)
+    print(f"Query: '{q}' → Result: {sorted(list(result_docs))}")
+
+# --- Step 4: Evaluate a query ---
+print("\n--- Evaluating a Query ---")
+query_to_eval = "vector AND model"
+retrieved_docs = process_query(query_to_eval, inverted_index, all_doc_ids)
+
+# IMPORTANT: Update this ground_truth set based on your document content
+ground_truth = {"d2", "d4","d5"}
+p, r, f1 = evaluate(retrieved_docs, ground_truth)
+print(f"Query: '{query_to_eval}'")
+print(f"Retrieved: {sorted(list(retrieved_docs))}")
+print(f"Relevant:  {sorted(list(ground_truth))}")
+print(f"Precision={p:.2f}, Recall={r:.2f}, F1-Score={f1:.2f}")
+
+########################################################################################################################
+
+"""### **VECTOR SPACE MODEL**"""
+
+import re
+import os
+import math
+from nltk.stem import PorterStemmer
+from collections import defaultdict
+
+try:
+    import nltk
+except ImportError:
+    print("nltk library not found. Please install it.")
+    exit()
+
+ps = PorterStemmer()
+
+# 1. Preprocessing
+def preprocess(text):
+    text = text.lower()
+    tokens = re.findall(r'\b\w+\b', text)
+    stemmed_tokens = []
+    for t in tokens:
+        stemmed_tokens.append(ps.stem(t))
+    return stemmed_tokens
+
+def load_and_preprocess_docs(file_paths):
+    documents = {}
+    for path in file_paths:
+        doc_id = os.path.splitext(os.path.basename(path))[0]
+        with open(path, 'r', encoding='utf-8') as f:
+            documents[doc_id] = preprocess(f.read())
+    return documents
+
+# 2. Vector Space Model Functions
+def compute_vsm_vectors(processed_docs):
+    N = len(processed_docs)
+    df_scores = defaultdict(int)
+    for tokens in processed_docs.values():
+        unique_tokens = set(tokens)
+        for token in unique_tokens:
+            df_scores[token] += 1
+
+    vectors = defaultdict(dict)
+    for doc_id, tokens in processed_docs.items():
+        len_i = len(tokens)
+        if len_i == 0:
+            continue
+        tf_scores = defaultdict(int)
+        for token in tokens:
+            tf_scores[token] += 1
+        for token, tf in tf_scores.items():
+            df = df_scores[token]
+            weight = (tf / len_i) * math.log((N + 1) / (0.5 + df))
+            vectors[doc_id][token] = weight
+    return vectors, df_scores
+
+def create_single_vector(tokens, N, df_scores):
+    """Creates a VSM vector for a single list of tokens."""
+    vector = {}
+    len_i = len(tokens)
+    if len_i == 0:
+        return vector
+    tf_scores = defaultdict(int)
+    for token in tokens:
+        tf_scores[token] += 1
+    for token, tf in tf_scores.items():
+        df = df_scores.get(token, 0)
+        weight = (tf / len_i) * math.log((N + 1) / (0.5 + df))
+        vector[token] = weight
+    return vector
+
+def cosine_similarity(vec1, vec2):
+    dot_product = 0.0
+    for k in vec1:
+        if k in vec2:
+            dot_product += vec1[k] * vec2[k]
+
+    sum_sq_vec1 = 0.0
+    for val in vec1.values():
+        sum_sq_vec1 += val**2
+
+    sum_sq_vec2 = 0.0
+    for val in vec2.values():
+        sum_sq_vec2 += val**2
+
+    magnitude = math.sqrt(sum_sq_vec1) * math.sqrt(sum_sq_vec2)
+    if magnitude == 0:
+        return 0.0
+    return dot_product / magnitude
+
+# 3. Evaluation Metrics
+def precision_at_k(retrieved, relevant, k):
+    retrieved_k = []
+    for i in range(min(k, len(retrieved))):
+        retrieved_k.append(retrieved[i])
+
+    num_relevant = 0
+    for doc_id, _ in retrieved_k:
+        if doc_id in relevant:
+            num_relevant += 1
+
+    if k == 0:
+        return 0.0
+    return num_relevant / k
+
+def r_precision(retrieved, relevant):
+    R = len(relevant)
+    return precision_at_k(retrieved, relevant, R)
+
+def average_precision(retrieved, relevant):
+    num_relevant = 0
+    sum_precisions = 0.0
+    i = 0
+    for pair in retrieved:
+        i += 1
+        doc_id = pair[0]
+        if doc_id in relevant:
+            num_relevant += 1
+            sum_precisions += num_relevant / i
+    if len(relevant) == 0:
+        return 0.0
+    return sum_precisions / len(relevant)
+
+# Database and new documents
+database_paths = ["/content/d1.txt", "/content/d2.txt", "/content/d3.txt"]
+new_doc_paths = ["/content/d4.txt", "/content/d5.txt"]
+
+# Load and preprocess
+processed_db_docs = load_and_preprocess_docs(database_paths)
+processed_new_docs = load_and_preprocess_docs(new_doc_paths)
+
+# Compute VSM vectors
+db_vectors, df_scores = compute_vsm_vectors(processed_db_docs)
+N = len(processed_db_docs)
+
+print(f"Database built successfully from {N} documents.\n")
+
+# Ground-truth relevance
+relevance = {
+    'd4': ['d2'],
+    'd5': ['d2']
+}
+
+threshold = 0.60
+all_aps = []
+
+for doc_id, new_doc_tokens in processed_new_docs.items():
+    new_doc_vector = create_single_vector(new_doc_tokens, N, df_scores)
+
+    similarities = []
+    for db_id, db_vector in db_vectors.items():
+        sim_score = cosine_similarity(new_doc_vector, db_vector)
+        similarities.append((db_id, sim_score))
+
+    # Sort by similarity descending
+    similarities.sort(key=lambda x: x[1], reverse=True)
+
+    print(f"Checking '{doc_id}'...")
+    for db_id, score in similarities:
+        print(f"  - Similarity with '{db_id}': {score:.4f}")
+
+    if similarities[0][1] > threshold:
+        print(f"  -> Verdict: DUPLICATE FOUND (most similar: {similarities[0][0]})")
+    else:
+        print(f"  -> Verdict: NOT a duplicate (all similarity scores <= {threshold})")
+
+    # --- Evaluation Metrics ---
+    relevant_docs = relevance.get(doc_id, [])
+    k = 2  # top-k for precision@k
+    prec_k = precision_at_k(similarities, relevant_docs, k)
+    rprec = r_precision(similarities, relevant_docs)
+    ap = average_precision(similarities, relevant_docs)
+    all_aps.append(ap)
+
+    print(f"  -> Precision@{k}: {prec_k:.4f}")
+    print(f"  -> R-Precision: {rprec:.4f}")
+    print(f"  -> Average Precision (AP): {ap:.4f}\n")
+
+# Compute MAP over all new documents
+MAP = 0.0
+if len(all_aps) > 0:
+    sum_aps = 0.0
+    for ap in all_aps:
+        sum_aps += ap
+    MAP = sum_aps / len(all_aps)
+
+print(f"Mean Average Precision (MAP) over all queries: {MAP:.4f}")
+
+#############################################################################################################################################
+"""### **BINARY INDEPENDENCE MDOEL**
+
+**NORMAL BIM MODEL WE STUDIED**
+"""
+
+import re
+import os
+import math
+import numpy as np
+import matplotlib.pyplot as plt
+import seaborn as sns
+from nltk.stem import PorterStemmer
+from collections import defaultdict
+
+ps = PorterStemmer()
+# 1. Preprocessing
+def preprocess(text):
+    text = text.lower()
+    tokens = re.findall(r'\b\w+\b', text)
+    stemmed_tokens = []
+    for t in tokens:
+        stemmed_tokens.append(ps.stem(t))
+    return stemmed_tokens
+
+def load_and_preprocess_docs(file_paths):
+    documents = {}
+    for path in file_paths:
+        doc_id = os.path.splitext(os.path.basename(path))[0]
+        with open(path, 'r', encoding='utf-8') as f:
+            documents[doc_id] = preprocess(f.read())
+    return documents
+
+# 2. BIM Functions
+def compute_df(processed_docs):
+    df = defaultdict(int)
+    for tokens in processed_docs.values():
+        unique_tokens = set(tokens)
+        for token in unique_tokens:
+            df[token] += 1
+    return df
+
+def compute_phase1_weights(df, N):
+    weights = {}
+    for term, dk in df.items():
+        weights[term] = math.log((N - dk + 0.5) / (dk + 0.5))
+    return weights
+
+def compute_phase2_weights(df, processed_docs, relevant_docs, N):
+    Nr = len(relevant_docs)
+    rk_dict = defaultdict(int)
+    for doc_id in relevant_docs:
+        tokens = processed_docs[doc_id]
+        unique_tokens = set(tokens)
+        for token in unique_tokens:
+            rk_dict[token] += 1
+
+    weights = {}
+    for term, dk in df.items():
+        rk = rk_dict.get(term, 0)
+        numerator = (rk + 0.5) / (Nr - rk + 0.5)
+        denominator = (dk - rk + 0.5) / (N - Nr - dk + rk + 0.5)
+        weights[term] = math.log(numerator / denominator)
+    return weights
+
+def score_docs(processed_docs, query_tokens, weights):
+    scores = {}
+    for doc_id, tokens in processed_docs.items():
+        score = 0.0
+        for t in query_tokens:
+            if t in tokens and t in weights:
+                score += weights[t]
+        scores[doc_id] = score
+    ranked = sorted(scores.items(), key=lambda x: x[1], reverse=True)
+    return ranked
+
+# 3. Evaluation Metrics
+def precision_at_k(retrieved, relevant, k):
+    retrieved_k = []
+    for i in range(min(k, len(retrieved))):
+        retrieved_k.append(retrieved[i])
+
+    num_relevant = 0
+    for doc_id, _ in retrieved_k:
+        if doc_id in relevant:
+            num_relevant += 1
+
+    if k == 0:
+        return 0.0
+    return num_relevant / k
+
+def r_precision(retrieved, relevant):
+    R = len(relevant)
+    if R == 0:
+        return 0.0
+    return precision_at_k(retrieved, relevant, R)
+
+def recall(retrieved, relevant):
+    if len(relevant) == 0:
+        return 0.0
+    retrieved_docs = [doc_id for doc_id, _ in retrieved]
+    retrieved_relevant = [doc for doc in retrieved_docs if doc in relevant]
+    return len(retrieved_relevant) / len(relevant)
+
+def average_precision(retrieved, relevant):
+    num_relevant = 0
+    sum_precisions = 0.0
+    i = 0
+    for pair in retrieved:
+        i += 1
+        doc_id = pair[0]
+        if doc_id in relevant:
+            num_relevant += 1
+            sum_precisions += num_relevant / i
+    if len(relevant) == 0:
+        return 0.0
+    return sum_precisions / len(relevant)
+
+def f1_score(prec, rec):
+    if prec + rec == 0:
+        return 0.0
+    return 2 * (prec * rec) / (prec + rec)
+
+# 4. Visualization
+def plot_rsv_scores(ranked_docs, phase, query_id):
+    docs = []
+    scores = []
+    for doc_id, score in ranked_docs:
+        docs.append(doc_id)
+        scores.append(score)
+
+    plt.figure(figsize=(8,5))
+    plt.bar(docs, scores, color='lightcoral')
+    plt.axhline(y=0, color='b', linestyle='--', label='Threshold (0)')
+    plt.xlabel('Documents')
+    plt.ylabel('RSV Score')
+    plt.title('BIM RSV Scores (' + phase + ') for ' + query_id)
+    plt.legend()
+    plt.show()
+
+def plot_incidence_matrix(processed_docs):
+    terms = []
+    for tokens in processed_docs.values():
+        for t in tokens:
+            if t not in terms:
+                terms.append(t)
+    terms = sorted(terms)
+
+    N = len(processed_docs)
+    incidence_matrix = np.zeros((len(terms), N), dtype=int)
+
+    j = 0
+    for doc_id, tokens in processed_docs.items():
+        for i, term in enumerate(terms):
+            if term in tokens:
+                incidence_matrix[i, j] = 1
+        j += 1
+
+    plt.figure(figsize=(8,6))
+    sns.heatmap(incidence_matrix,
+                xticklabels=list(processed_docs.keys()),
+                yticklabels=terms,
+                cmap='Blues', annot=True)
+    plt.title('Incidence Matrix Heatmap')
+    plt.xlabel('Documents')
+    plt.ylabel('Terms')
+    plt.show()
+
+# Database and new documents
+database_paths = ["/content/d1.txt", "/content/d2.txt", "/content/d3.txt"]
+new_doc_paths = ["/content/d4.txt", "/content/d5.txt"]
+
+# Load and preprocess
+processed_db_docs = load_and_preprocess_docs(database_paths)
+processed_new_docs = load_and_preprocess_docs(new_doc_paths)
+
+N = len(processed_db_docs)
+df = compute_df(processed_db_docs)
+weights_phase1 = compute_phase1_weights(df, N)
+
+# Ground-truth relevance
+relevance = {
+    'd4': ['d2'],
+    'd5': ['d2']
+}
+
+# Plot incidence matrix once for DB
+plot_incidence_matrix(processed_db_docs)
+
+all_aps = []
+
+for doc_id, query_tokens in processed_new_docs.items():
+    print("\nQuery from '" + doc_id + "'...")
+
+    # --- Phase I retrieval (no feedback) ---
+    ranked_docs_phase1 = score_docs(processed_db_docs, query_tokens, weights_phase1)
+    print("Phase I (no relevance feedback) Ranking:")
+    for db_id, score in ranked_docs_phase1:
+        print("  " + db_id + ": " + str(round(score,4)))
+    plot_rsv_scores(ranked_docs_phase1, "Phase I", doc_id)
+
+    # --- Phase II retrieval (with relevance feedback) ---
+    relevant_docs = relevance.get(doc_id, [])
+    if len(relevant_docs) > 0:
+        weights_phase2 = compute_phase2_weights(df, processed_db_docs, relevant_docs, N)
+        ranked_docs_phase2 = score_docs(processed_db_docs, query_tokens, weights_phase2)
+        print("Phase II (with relevance feedback) Ranking:")
+        for db_id, score in ranked_docs_phase2:
+            print("  " + db_id + ": " + str(round(score,4)))
+        plot_rsv_scores(ranked_docs_phase2, "Phase II", doc_id)
+    else:
+        ranked_docs_phase2 = ranked_docs_phase1
+
+    # --- Evaluation ---
+    relevant_set = relevance.get(doc_id, [])
+    k = 2
+    prec_k = precision_at_k(ranked_docs_phase2, relevant_set, k)
+    rprec = r_precision(ranked_docs_phase2, relevant_set)
+    rec = recall(ranked_docs_phase2, relevant_set)
+    ap = average_precision(ranked_docs_phase2, relevant_set)
+    f1 = f1_score(prec_k, rec)
+
+    all_aps.append(ap)
+
+    print("  -> Precision@" + str(k) + ": " + str(round(prec_k,4)))
+    print("  -> R-Precision: " + str(round(rprec,4)))
+    print("  -> Recall: " + str(round(rec,4)))
+    print("  -> F1-score: " + str(round(f1,4)))
+    print("  -> Average Precision (AP): " + str(round(ap,4)))
+
+# Compute MAP
+if len(all_aps) > 0:
+    MAP = sum(all_aps) / len(all_aps)
+else:
+    MAP = 0.0
+print("\nMean Average Precision (MAP) for BIM: " + str(round(MAP,4)))
+
+######################################################################################################################################################
+"""**BM25 (AS PER PROBLEM SHEET 2)**"""
+
+import re
+import os
+import math
+import numpy as np
+import matplotlib.pyplot as plt
+import seaborn as sns
+from nltk.stem import PorterStemmer
+from collections import defaultdict
+
+ps = PorterStemmer()
+
+# 1. Preprocessing
+def preprocess(text):
+    text = text.lower()
+    tokens = re.findall(r'\b\w+\b', text)
+    stemmed_tokens = []
+    for t in tokens:
+        stemmed_tokens.append(ps.stem(t))
+    return stemmed_tokens
+
+def load_and_preprocess_docs(file_paths):
+    documents = {}
+    for path in file_paths:
+        doc_id = os.path.splitext(os.path.basename(path))[0]
+        with open(path, 'r', encoding='utf-8') as f:
+            documents[doc_id] = preprocess(f.read())
+    return documents
+
+# 2. BM25 Functions
+def compute_doc_lengths(processed_docs):
+    lengths = {}
+    total_len = 0
+    for doc_id, tokens in processed_docs.items():
+        lengths[doc_id] = len(tokens)
+        total_len += len(tokens)
+    avgdl = total_len / len(processed_docs) if len(processed_docs) > 0 else 0
+    return lengths, avgdl
+
+def compute_df(processed_docs):
+    df = defaultdict(int)
+    for tokens in processed_docs.values():
+        unique_tokens = set(tokens)
+        for token in unique_tokens:
+            df[token] += 1
+    return df
+
+def compute_idf(df, N):
+    idf = {}
+    for term, dk in df.items():
+        idf[term] = math.log((N - dk + 0.5) / (dk + 0.5) + 1)
+    return idf
+
+def score_docs_bm25(processed_docs, query_tokens, idf, doc_lengths, avgdl, k1=1.5, b=0.75):
+    scores = {}
+    for doc_id, tokens in processed_docs.items():
+        tf_scores = defaultdict(int)
+        for t in tokens:
+            tf_scores[t] += 1
+
+        score = 0.0
+        for t in query_tokens:
+            if t in idf:
+                tf = tf_scores.get(t, 0)
+                numerator = tf * (k1 + 1)
+                denominator = tf + k1 * (1 - b + b * (doc_lengths[doc_id] / avgdl))
+                if denominator != 0:
+                    score += idf[t] * (numerator / denominator)
+        scores[doc_id] = score
+    ranked = sorted(scores.items(), key=lambda x: x[1], reverse=True)
+    return ranked
+
+# 3. Evaluation Metrics
+def precision_at_k(retrieved, relevant, k):
+    retrieved_k = []
+    for i in range(min(k, len(retrieved))):
+        retrieved_k.append(retrieved[i])
+
+    num_relevant = 0
+    for doc_id, _ in retrieved_k:
+        if doc_id in relevant:
+            num_relevant += 1
+
+    if k == 0:
+        return 0.0
+    return num_relevant / k
+
+def r_precision(retrieved, relevant):
+    R = len(relevant)
+    if R == 0:
+        return 0.0
+    return precision_at_k(retrieved, relevant, R)
+
+def average_precision(retrieved, relevant):
+    num_relevant = 0
+    sum_precisions = 0.0
+    i = 0
+    for pair in retrieved:
+        i += 1
+        doc_id = pair[0]
+        if doc_id in relevant:
+            num_relevant += 1
+            sum_precisions += num_relevant / i
+    if len(relevant) == 0:
+        return 0.0
+    return sum_precisions / len(relevant)
+
+# 4. Visualization
+def plot_rsv_scores(ranked_docs, query_id):
+    docs = []
+    scores = []
+    for doc_id, score in ranked_docs:
+        docs.append(doc_id)
+        scores.append(score)
+
+    plt.figure(figsize=(8,5))
+    plt.bar(docs, scores, color='lightcoral')
+    plt.axhline(y=0, color='b', linestyle='--')
+    plt.xlabel('Documents')
+    plt.ylabel('BM25 Score')
+    plt.title('BM25 Scores for ' + query_id)
+    plt.show()
+
+def plot_incidence_matrix(processed_docs):
+    terms = []
+    for tokens in processed_docs.values():
+        for t in tokens:
+            if t not in terms:
+                terms.append(t)
+    terms = sorted(terms)
+
+    N = len(processed_docs)
+    incidence_matrix = np.zeros((len(terms), N), dtype=int)
+
+    j = 0
+    for doc_id, tokens in processed_docs.items():
+        for i, term in enumerate(terms):
+            if term in tokens:
+                incidence_matrix[i, j] = 1
+        j += 1
+
+    plt.figure(figsize=(8,6))
+    sns.heatmap(incidence_matrix,
+                xticklabels=list(processed_docs.keys()),
+                yticklabels=terms,
+                cmap='Blues', annot=True)
+    plt.title('Incidence Matrix Heatmap')
+    plt.xlabel('Documents')
+    plt.ylabel('Terms')
+    plt.show()
+
+# Database and new documents
+database_paths = ["/content/d1.txt", "/content/d2.txt", "/content/d3.txt"]
+new_doc_paths = ["/content/d4.txt", "/content/d5.txt"]
+
+# Load and preprocess
+processed_db_docs = load_and_preprocess_docs(database_paths)
+processed_new_docs = load_and_preprocess_docs(new_doc_paths)
+
+N = len(processed_db_docs)
+doc_lengths, avgdl = compute_doc_lengths(processed_db_docs)
+df = compute_df(processed_db_docs)
+idf = compute_idf(df, N)
+
+# Ground-truth relevance
+relevance = {
+    'd4': ['d2'],
+    'd5': ['d2']
+}
+
+# Plot incidence matrix once for DB
+plot_incidence_matrix(processed_db_docs)
+
+all_aps = []
+
+for doc_id, query_tokens in processed_new_docs.items():
+    print("\nQuery from '" + doc_id + "'...")
+
+    ranked_docs = score_docs_bm25(processed_db_docs, query_tokens, idf, doc_lengths, avgdl)
+
+    print("BM25 Ranking:")
+    for db_id, score in ranked_docs:
+        print("  " + db_id + ": " + str(round(score,4)))
+    plot_rsv_scores(ranked_docs, doc_id)
+
+    # --- Evaluation ---
+    relevant_docs = relevance.get(doc_id, [])
+    k = 2
+    prec_k = precision_at_k(ranked_docs, relevant_docs, k)
+    rprec = r_precision(ranked_docs, relevant_docs)
+    ap = average_precision(ranked_docs, relevant_docs)
+    all_aps.append(ap)
+
+    print("  -> Precision@" + str(k) + ": " + str(round(prec_k,4)))
+    print("  -> R-Precision: " + str(round(rprec,4)))
+    print("  -> Average Precision (AP): " + str(round(ap,4)))
+
+# Compute MAP
+if len(all_aps) > 0:
+    MAP = sum(all_aps) / len(all_aps)
+else:
+    MAP = 0.0
+print("\nMean Average Precision (MAP) for BM25: " + str(round(MAP,4)))
