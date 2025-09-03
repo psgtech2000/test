@@ -84,34 +84,35 @@ def plot_rsv_scores(ranked_docs, phase, query_id):
     plt.show()
 
 def plot_incidence_matrix(processed_docs):
-    terms = []
+    # Collect all unique terms
+    terms_set = set()
     for tokens in processed_docs.values():
         for t in tokens:
-            if t not in terms:
-                terms.append(t)
-    terms.sort()
+            terms_set.add(t)
 
-    N = len(processed_docs)
-    incidence_matrix = np.zeros((len(terms), N), dtype=int)
+    terms = sorted(terms_set)
+    doc_ids = list(processed_docs.keys())
 
-    j = 0
-    for doc_id, tokens in processed_docs.items():
-        i = 0
-        for term in terms:
-            if term in tokens:
+    # Initialize matrix
+    incidence_matrix = np.zeros((len(terms), len(doc_ids)), dtype=int)
+
+    # Fill matrix
+    for j, doc_id in enumerate(doc_ids):
+        for i, term in enumerate(terms):
+            if term in processed_docs[doc_id]:
                 incidence_matrix[i, j] = 1
-            i += 1
-        j += 1
 
-    plt.figure(figsize=(8,6))
+    # Plot heatmap
+    plt.figure(figsize=(10, 7))
     sns.heatmap(incidence_matrix,
-                xticklabels=list(processed_docs.keys()),
+                xticklabels=doc_ids,
                 yticklabels=terms,
-                cmap='Blues', annot=True)
-    plt.title('Incidence Matrix Heatmap')
-    plt.xlabel('Documents')
-    plt.ylabel('Terms')
+                cmap="Blues", cbar=False, annot=True, fmt="d")
+    plt.title("Incidence Matrix (Terms × Documents)")
+    plt.xlabel("Documents")
+    plt.ylabel("Terms")
     plt.show()
+
 
 # --- Example data ---
 database_docs = {
